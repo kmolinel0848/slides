@@ -3,98 +3,147 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Church of Our Saviour – Slides</title>
+<title>Slides</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-  .layer {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: contain; opacity: 0; transition: opacity 1s ease;
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+    cursor: none;
   }
-  .layer.show { opacity: 1; }
+  .slide {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 1s ease;
+  }
+  .slide.show { opacity: 1; }
   #msg {
-    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-    color: #ddd; font: 28px/1.4 Georgia, serif; text-align: center; padding: 2rem;
+    display: none;
+    position: absolute;
+    top: 50%; left: 0; right: 0;
+    transform: translateY(-50%);
+    text-align: center;
+    color: #ddd;
+    font: 28px/1.5 Georgia, serif;
+    padding: 0 5%;
   }
-  @media (prefers-reduced-motion: reduce) { .layer { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .slide { transition: none; }
+  }
 </style>
 </head>
 <body>
-<img id="a" class="layer" alt="">
-<img id="b" class="layer" alt="">
-<div id="msg">No slides found.<br>Upload slide1.jpg, slide2.jpg, … to the images folder.</div>
+
+<img id="a" class="slide" alt="">
+<img id="b" class="slide" alt="">
+<div id="msg">
+  No slides found.<br>
+  Upload image.001.jpeg, image.002.jpeg, ... to the images folder.
+</div>
 
 <script>
-// ---------- Settings you can change ----------
-const SECONDS_PER_SLIDE = 10;     // how long each slide shows
-const CHECK_FOR_NEW_MINUTES = 5;  // how often to look for updated slides
-const FOLDER = "images/";         // folder holding the slides
-const PREFIX = "image";           // slide1.jpg, slide2.jpg, ...
-const EXT = ".jpg";
-const MAX_SLIDES = 60;            // safety limit
-// ---------------------------------------------
+// ---------- SETTINGS (safe to change) ----------
+var SECONDS_PER_SLIDE = 10;   // how long each slide stays up
+var RESCAN_MINUTES    = 10;   // how often to check for new/changed slides
+var MAX_SLIDES        = 60;   // most slides it will look for
+var FOLDER            = "images/";
 
-const layers = [document.getElementById("a"), document.getElementById("b")];
-const msg = document.getElementById("msg");
-let slides = [];      // array of URLs currently in rotation
-let index = -1;
-let front = 0;
-let timer = null;
+// The page tries these naming styles and uses the first one that matches.
+// Your native style (image.001.jpeg) is first.
+var PREFIXES   = ["image.", "Image.", "slide.", "Slide.", "image", "Image", "slide", "Slide"];
+var PADDINGS   = [3, 0];                 // 3 = 001, 002...   0 = 1, 2...
+var EXTENSIONS = ["jpeg", "jpg"];
+// ------------------------------------------------
 
-function load(url) {
-  return new Promise(resolve => {
-    const im = new Image();
-    im.onload = () => resolve(true);
-    im.onerror = () => resolve(false);
-    im.src = url;
+var imgA = document.getElementById("a");
+var imgB = document.getElementById("b");
+var msg  = document.getElementById("msg");
+
+var front = imgA;
+var slides = [];
+var idx = -1;
+var pattern = null;
+
+function pad(n, width) {
+  var s = String(n);
+  while (s.length < width) s = "0" + s;
+  return s;
+}
+
+function makeUrl(p, n, v) {
+  return FOLDER + p.prefix + pad(n, p.pad) + "." + p.ext + "?v=" + v;
+}
+
+function probe(url) {
+  return new Promise(function (resolve) {
+    var t = new Image();
+    t.onload = function () { resolve(true); };
+    t.onerror = function () { resolve(false); };
+    t.src = url;
   });
 }
 
-// Finds slide1, slide2, ... until one is missing. Stamp defeats old cached copies.
-async function findSlides() {
-  const stamp = Date.now();
-  const found = [];
-  for (let n = 1; n <= MAX_SLIDES; n++) {
-    const url = FOLDER + PREFIX + n + EXT + "?v=" + stamp;
-    if (await load(url)) found.push(url); else break;
+async function detectPattern(v) {
+  for (var i = 0; i < PREFIXES.length; i++) {
+    for (var j = 0; j < PADDINGS.length; j++) {
+      for (var k = 0; k < EXTENSIONS.length; k++) {
+        var p = { prefix: PREFIXES[i], pad: PADDINGS[j], ext: EXTENSIONS[k] };
+        if (await probe(makeUrl(p, 1, v))) return p;
+      }
+    }
   }
-  return found;
+  return null;
 }
 
-function show(url) {
-  const next = 1 - front;
-  layers[next].src = url;
-  layers[next].classList.add("show");
-  layers[front].classList.remove("show");
-  front = next;
+async function scan() {
+  var v = Date.now();   // makes the browser fetch fresh copies each scan
+  if (!pattern) pattern = await detectPattern(v);
+  if (!pattern) return [];
+  var list = [];
+  for (var n = 1; n <= MAX_SLIDES; n++) {
+    var u = makeUrl(pattern, n, v);
+    if (await probe(u)) list.push(u);
+    else break;
+  }
+  if (!list.length) pattern = null;   // look for a new naming style next time
+  return list;
 }
 
-function advance() {
+function showNext() {
   if (!slides.length) return;
-  index = (index + 1) % slides.length;
-  show(slides[index]);
-}
-
-function start() {
-  clearInterval(timer);
-  msg.style.display = slides.length ? "none" : "flex";
-  if (!slides.length) return;
-  index = -1;
-  advance();
-  timer = setInterval(advance, SECONDS_PER_SLIDE * 1000);
+  idx = (idx + 1) % slides.length;
+  var next = (front === imgA) ? imgB : imgA;
+  var old = front;
+  next.onload = function () {
+    next.classList.add("show");
+    old.classList.remove("show");
+    front = next;
+  };
+  next.src = slides[idx];
 }
 
 async function refresh() {
-  try {
-    const found = await findSlides();
-    // Keep what's on screen if the network hiccups and nothing is found.
-    if (!found.length && slides.length) return;
-    slides = found;
-    start();
-  } catch (e) { /* keep current slides */ }
+  var list = await scan();
+  if (!list.length) {
+    slides = [];
+    msg.style.display = "block";
+    return;
+  }
+  msg.style.display = "none";
+  var wasEmpty = slides.length === 0;
+  slides = list;
+  if (idx >= slides.length) idx = -1;
+  if (wasEmpty) showNext();
 }
 
 refresh();
-setInterval(refresh, CHECK_FOR_NEW_MINUTES * 60 * 1000);
+setInterval(showNext, SECONDS_PER_SLIDE * 1000);
+setInterval(refresh, RESCAN_MINUTES * 60 * 1000);
 </script>
 </body>
 </html>
